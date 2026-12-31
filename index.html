@@ -813,7 +813,37 @@
             [76, 52, 3]
         ];
 
+        let silentAudio = null;
+
+        function unlockIOSAudio() {
+            // Для iOS 17+: переводим звук в режим медиа (игнорирует беззвучный режим)
+            if ("audioSession" in navigator) {
+                try { navigator.audioSession.type = "playback"; } catch (_) {}
+            }
+
+            // Подстраховка для встроенного браузера Telegram и старых версий iOS
+            if (!silentAudio) {
+                const sr = 8000, len = 800;
+                const buf = new ArrayBuffer(44 + len);
+                const v = new DataView(buf);
+                const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+                w(0, "RIFF"); v.setUint32(4, 36 + len, true);
+                w(8, "WAVE"); w(12, "fmt ");
+                v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+                v.setUint32(24, sr, true); v.setUint32(28, sr, true);
+                v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+                w(36, "data"); v.setUint32(40, len, true);
+                for (let i = 0; i < len; i++) v.setUint8(44 + i, 128);
+
+                silentAudio = new Audio(URL.createObjectURL(new Blob([buf], { type: "audio/wav" })));
+                silentAudio.loop = true;
+                silentAudio.setAttribute("playsinline", "");
+            }
+            if (!muted) silentAudio.play().catch(() => {});
+        }
+
         function init() {
+            unlockIOSAudio();
             if (!ctx) {
                 const AudioCtx = window.AudioContext || window.webkitAudioContext;
                 if (!AudioCtx) return;
@@ -955,14 +985,15 @@
         }
 
         function toggleMute() {
-            init();
             muted = !muted;
             if (muted) {
                 clearTimeout(loopTimer);
                 loopTimer = null;
-                if (masterGain) masterGain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.08);
+                if (silentAudio) silentAudio.pause();
+                if (masterGain && ctx) masterGain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.08);
             } else {
-                if (masterGain) masterGain.gain.setTargetAtTime(0.58, ctx.currentTime, 0.08);
+                init();
+                if (masterGain && ctx) masterGain.gain.setTargetAtTime(0.58, ctx.currentTime, 0.08);
                 scheduleNext();
             }
             return muted;
